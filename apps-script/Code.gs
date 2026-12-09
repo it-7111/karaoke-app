@@ -127,7 +127,9 @@ function applyOps_(t, ops) {
   let nextRow = t.lastDataRow + 1;
   let maxNo = t.rows.reduce((m, r) => Math.max(m, Number(r.rec.no) || 0), 0);
   const deletes = [];
+  const writes = [];
 
+  // 1) どの行に書くかを先に決める（新しい記録は表の下に足す）
   ops.forEach(op => {
     if (op.op === 'delete') {
       if (idToRow[op.id]) deletes.push(idToRow[op.id]);
@@ -139,20 +141,32 @@ function applyOps_(t, ops) {
     delete data.no; // 番号はアプリから変更しない
     if (!row) {
       row = nextRow++;
-      if (row > t.sheet.getMaxRows()) t.sheet.insertRowsAfter(t.sheet.getMaxRows(), row - t.sheet.getMaxRows());
       idToRow[op.id] = row;
       if (t.idx.no !== undefined) data.no = ++maxNo; // 曲リストの「番号」を連番で振る
     }
-    writeRow_(t, row, data);
+    writes.push({ row, data });
   });
+
+  if (writes.length) {
+    const maxRow = Math.max.apply(null, writes.map(w => w.row));
+    if (maxRow > t.sheet.getMaxRows()) t.sheet.insertRowsAfter(t.sheet.getMaxRows(), maxRow - t.sheet.getMaxRows());
+    // 2) 必要な読み取り（数式の有無・日付の表示形式）をまとめて 1 回で済ませる。
+    //    書き込みの合間にシートを読むと、そのたびにシート全体の数式の再計算を待つことになり、1 件 4 秒ほどかかっていた
+    const minRow = Math.min.apply(null, writes.map(w => w.row));
+    const formulas = t.sheet.getRange(minRow, 1, maxRow - minRow + 1, t.width).getFormulas();
+    let dateFormat = null;
+    if (t.idx.date !== undefined && t.lastDataRow > t.headerRow) {
+      dateFormat = t.sheet.getRange(t.lastDataRow, t.idx.date + 1).getNumberFormat();
+    }
+    // 3) あとは書くだけ
+    writes.forEach(w => writeRow_(t, w.row, w.data, formulas[w.row - minRow], dateFormat));
+  }
 
   deletes.sort((a, b) => b - a).forEach(r => t.sheet.deleteRow(r));
 }
 
-function writeRow_(t, row, data) {
-  // 1 セルずつ書くと遅い（記録 30 件で 1 分以上かかり、アプリが待ちきれずに送り直していた）ので、
+function writeRow_(t, row, data, formulas, dateFormat) {
   // 書き込む列を「隣り合うまとまり」にして、まとまりごとに 1 回で書く。数式セルには今までどおり触れない
-  const formulas = t.sheet.getRange(row, 1, 1, t.width).getFormulas()[0];
   const cells = {};
   Object.keys(data).forEach(field => {
     const ci = t.idx[field];
@@ -162,7 +176,7 @@ function writeRow_(t, row, data) {
       const m = String(v).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
       if (m) {
         v = new Date(+m[1], +m[2] - 1, +m[3]);
-        if (row > t.headerRow + 1) t.sheet.getRange(row, ci + 1).setNumberFormat(t.sheet.getRange(row - 1, ci + 1).getNumberFormat());
+        if (dateFormat) t.sheet.getRange(row, ci + 1).setNumberFormat(dateFormat);
       }
     } else if (t.cols === SCORE_COLS && SCORE_NUMERIC.indexOf(field) >= 0) {
       v = (v === null || v === undefined || v === '') ? '' : Number(v);
