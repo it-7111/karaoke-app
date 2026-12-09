@@ -80,7 +80,8 @@ const lastKana = song => { const c = hiraChars(song).pop(); return c ? (SMALL_KA
 const isAudio = f => String(f.mime || '').startsWith('audio/');
 const isText = f => String(f.mime || '').startsWith('text/');
 const INK_MIME = 'application/x-karaoke-ink+json';
-const isInk = f => f.mime === INK_MIME;
+const PK_MIME = 'application/x-pkdrawing+json'; // iPad/iPhone アプリ（ネイティブ版）の手書き
+const isInk = f => f.mime === INK_MIME || f.mime === PK_MIME;
 const inkId = p => `ink-${p.id}`;
 const textTitle = f => String(f.name || '').replace(/\.(txt|md)$/i, '');
 const fmtSize = n => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`);
@@ -333,8 +334,7 @@ async function deleteSetlist(sl) {
 
 async function deletePdf(p) {
   if (!S.pdfs.some(x => x.id === p.id)) return; // 元のファイルと一緒に消えた手書き
-  const ink = S.pdfs.find(x => x.id === inkId(p));
-  if (ink) await deletePdf(ink);
+  for (const h of S.pdfs.filter(x => x.id === inkId(p) || x.id === `pk-${p.id}`)) await deletePdf(h);
   S.pdfs = S.pdfs.filter(x => x.id !== p.id);
   await idb.del('pdfs', p.id);
   await idb.del('pdfBlobs', p.id);
