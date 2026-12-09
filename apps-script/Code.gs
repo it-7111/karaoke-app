@@ -8,6 +8,9 @@
  * - セトリは「_app_setlists」シート（非表示）に保存する
  */
 
+// 貼り替えたコードが本当に動いているかを確かめるための版の印（ping の応答に入る）
+const SCRIPT_VERSION = '2026-12-09-block-write';
+
 const CONFIG = {
   SONG_SHEET: '曲リスト',
   SCORE_SHEET: 'カラオケ歌ったリスト',
@@ -84,7 +87,7 @@ function doPost(e) {
   if (!lock.tryLock(60000)) return json_({ error: '他の端末が同期中です。少し待って再試行してください' });
   try {
     switch (req.action) {
-      case 'ping': return json_({ ok: true });
+      case 'ping': return json_({ ok: true, version: SCRIPT_VERSION });
       case 'sync': return json_(sync_(req.ops || []));
       case 'pdfUpload': return json_(pdfUpload_(req.pdf, req.b64));
       case 'pdfGet': return json_(pdfGet_(req.id));
