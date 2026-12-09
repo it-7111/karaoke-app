@@ -279,7 +279,9 @@ async function saveTextNote(song, meta, title, body) {
     await addFiles(song, [new File([blob], name, { type: 'text/plain' })]);
     return;
   }
-  Object.assign(meta, { name, size: blob.size, mime: 'text/plain', updatedAt: Date.now(), hasBlob: true });
+  // 歌詞PDF（text/x-lyrics、ネイティブ版で作ったもの）は種類を保ったまま直す
+  const mime = isText(meta) ? meta.mime : 'text/plain';
+  Object.assign(meta, { name, size: blob.size, mime, updatedAt: Date.now(), hasBlob: true });
   await idb.put('pdfBlobs', blob, meta.id);
   await idb.put('pdfs', meta);
   await queueUpload(meta.id);
