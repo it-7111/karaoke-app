@@ -150,25 +150,35 @@ function applyOps_(t, ops) {
 }
 
 function writeRow_(t, row, data) {
+  // 1 セルずつ書くと遅い（記録 30 件で 1 分以上かかり、アプリが待ちきれずに送り直していた）ので、
+  // 書き込む列を「隣り合うまとまり」にして、まとまりごとに 1 回で書く。数式セルには今までどおり触れない
   const formulas = t.sheet.getRange(row, 1, 1, t.width).getFormulas()[0];
+  const cells = {};
   Object.keys(data).forEach(field => {
     const ci = t.idx[field];
-    if (ci === undefined || formulas[ci]) return; // 数式セルには触れない
-    const cell = t.sheet.getRange(row, ci + 1);
+    if (ci === undefined || formulas[ci]) return;
     let v = data[field];
     if (field === 'date' && v) {
       const m = String(v).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
       if (m) {
         v = new Date(+m[1], +m[2] - 1, +m[3]);
-        if (row > t.headerRow + 1) cell.setNumberFormat(t.sheet.getRange(row - 1, ci + 1).getNumberFormat());
+        if (row > t.headerRow + 1) t.sheet.getRange(row, ci + 1).setNumberFormat(t.sheet.getRange(row - 1, ci + 1).getNumberFormat());
       }
     } else if (t.cols === SCORE_COLS && SCORE_NUMERIC.indexOf(field) >= 0) {
       v = (v === null || v === undefined || v === '') ? '' : Number(v);
     } else {
       v = v === null || v === undefined ? '' : v;
     }
-    cell.setValue(v);
+    cells[ci] = v;
   });
+  const cols = Object.keys(cells).map(Number).sort((a, b) => a - b);
+  let i = 0;
+  while (i < cols.length) {
+    let j = i;
+    while (j + 1 < cols.length && cols[j + 1] === cols[j] + 1) j++;
+    t.sheet.getRange(row, cols[i] + 1, 1, j - i + 1).setValues([cols.slice(i, j + 1).map(c => cells[c])]);
+    i = j + 1;
+  }
 }
 
 // ---------- 表の読み取り ----------

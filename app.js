@@ -434,13 +434,18 @@ async function sync({ manual = false } = {}) {
     }
 
     // 2. 曲・点数・PDF削除をまとめて送り、シートの最新状態を受け取る
+    //    一度にたくさん送るとシートへの書き込みが長引いて応答が返らなくなるので、10 件ずつ送る
     ops = (await idb.all('outbox')).filter(o => !(o.kind === 'pdf' && o.op === 'upload'));
-    ops.forEach(o => S.inflight.add(o.seq));
-    const snap = await callServer({ action: 'sync', ops: ops.map(({ kind, op, id, data }) => ({ kind, op, id, data })) });
-    const t = db.transaction('outbox', 'readwrite');
-    ops.forEach(o => t.objectStore('outbox').delete(o.seq));
-    await txDone(t);
-    ops.forEach(o => S.inflight.delete(o.seq));
+    let snap = null;
+    for (let i = 0; i === 0 || i < ops.length; i += 10) {
+      const part = ops.slice(i, i + 10);
+      part.forEach(o => S.inflight.add(o.seq));
+      snap = await callServer({ action: 'sync', ops: part.map(({ kind, op, id, data }) => ({ kind, op, id, data })) }, 180000);
+      const t = db.transaction('outbox', 'readwrite');
+      part.forEach(o => t.objectStore('outbox').delete(o.seq));
+      await txDone(t);
+      part.forEach(o => S.inflight.delete(o.seq));
+    }
 
     await applySnapshot(snap);
     S.meta.lastSync = Date.now();
