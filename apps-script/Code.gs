@@ -81,7 +81,7 @@ function doPost(e) {
   if (!token || req.token !== token) return json_({ error: 'トークンが違います' });
 
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) return json_({ error: '他の端末が同期中です。少し待って再試行してください' });
+  if (!lock.tryLock(60000)) return json_({ error: '他の端末が同期中です。少し待って再試行してください' });
   try {
     switch (req.action) {
       case 'ping': return json_({ ok: true });

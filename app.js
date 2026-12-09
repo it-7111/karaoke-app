@@ -450,9 +450,15 @@ async function sync({ manual = false } = {}) {
     await applySnapshot(snap);
     S.meta.lastSync = Date.now();
     S.meta.lastError = '';
+    S.lockRetries = 0;
   } catch (e) {
     S.meta.lastError = e.message || String(e);
-    if (manual) toast('同期できませんでした：' + S.meta.lastError);
+    // 他の端末がシートに書き込んでいる間は待たされるだけなので、少し待って自動でやり直す（6 回まで）
+    if (S.meta.lastError.includes('同期中') && (S.lockRetries || 0) < 6) {
+      S.lockRetries = (S.lockRetries || 0) + 1;
+      S.meta.lastError = `他の端末が同期中のため、少し待ってやり直します（${S.lockRetries}回目）`;
+      scheduleSync(20000);
+    } else if (manual) toast('同期できませんでした：' + S.meta.lastError);
   } finally {
     S.inflight.clear();
     S.syncing = false;
