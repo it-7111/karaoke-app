@@ -158,15 +158,44 @@ function applyOps_(t, ops) {
     if (t.idx.date !== undefined && t.lastDataRow > t.headerRow) {
       dateFormat = t.sheet.getRange(t.lastDataRow, t.idx.date + 1).getNumberFormat();
     }
-    // 3) あとは書くだけ
-    writes.forEach(w => writeRow_(t, w.row, w.data, formulas[w.row - minRow], dateFormat));
+    // 3) あとは書くだけ。続いた行（取り込みで下に足す記録など）は、同じ列をまとめて 1 回で書く
+    const cellsByRow = writes.map(w => ({ row: w.row, cells: rowCells_(t, w.row, w.data, formulas[w.row - minRow]) }));
+    const byRow = {};
+    cellsByRow.forEach(x => { byRow[x.row] = Object.assign(byRow[x.row] || {}, x.cells); });
+    const rows = Object.keys(byRow).map(Number).sort((a, b) => a - b);
+    let k = 0;
+    while (k < rows.length) {
+      let e = k;
+      while (e + 1 < rows.length && rows[e + 1] === rows[e] + 1) e++;
+      const group = rows.slice(k, e + 1);
+      // どの行にも書く列だけをまとめ書きし、残りは行ごとに書く
+      const shared = Object.keys(byRow[group[0]]).map(Number).filter(c => group.every(r => c in byRow[r])).sort((a, b) => a - b);
+      runs_(shared).forEach(([c0, c1]) => {
+        t.sheet.getRange(group[0], c0 + 1, group.length, c1 - c0 + 1)
+          .setValues(group.map(r => { const v = []; for (let c = c0; c <= c1; c++) v.push(byRow[r][c]); return v; }));
+      });
+      group.forEach(r => {
+        const rest = Object.keys(byRow[r]).map(Number).filter(c => shared.indexOf(c) < 0).sort((a, b) => a - b);
+        runs_(rest).forEach(([c0, c1]) => {
+          const v = []; for (let c = c0; c <= c1; c++) v.push(byRow[r][c]);
+          t.sheet.getRange(r, c0 + 1, 1, c1 - c0 + 1).setValues([v]);
+        });
+      });
+      // 日付の表示形式を、上の行にそろえる（まとめて 1 回）
+      if (dateFormat && t.idx.date !== undefined) {
+        const dc = t.idx.date;
+        runs_(group.filter(r => byRow[r][dc] instanceof Date)).forEach(([r0, r1]) =>
+          t.sheet.getRange(r0, dc + 1, r1 - r0 + 1, 1).setNumberFormat(dateFormat));
+      }
+      k = e + 1;
+    }
   }
 
   deletes.sort((a, b) => b - a).forEach(r => t.sheet.deleteRow(r));
 }
 
-function writeRow_(t, row, data, formulas, dateFormat) {
-  // 書き込む列を「隣り合うまとまり」にして、まとまりごとに 1 回で書く。数式セルには今までどおり触れない
+/** 1 行分の「列番号 → 書く値」。数式セルには触れない */
+function rowCells_(t, row, data, formulas) {
   const cells = {};
   Object.keys(data).forEach(field => {
     const ci = t.idx[field];
@@ -176,7 +205,6 @@ function writeRow_(t, row, data, formulas, dateFormat) {
       const m = String(v).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
       if (m) {
         v = new Date(+m[1], +m[2] - 1, +m[3]);
-        if (dateFormat) t.sheet.getRange(row, ci + 1).setNumberFormat(dateFormat);
       }
     } else if (t.cols === SCORE_COLS && SCORE_NUMERIC.indexOf(field) >= 0) {
       v = (v === null || v === undefined || v === '') ? '' : Number(v);
@@ -185,14 +213,20 @@ function writeRow_(t, row, data, formulas, dateFormat) {
     }
     cells[ci] = v;
   });
-  const cols = Object.keys(cells).map(Number).sort((a, b) => a - b);
+  return cells;
+}
+
+/** 並んだ列番号を、隣り合うまとまり [始め, 終わり] に分ける */
+function runs_(cols) {
+  const out = [];
   let i = 0;
   while (i < cols.length) {
     let j = i;
     while (j + 1 < cols.length && cols[j + 1] === cols[j] + 1) j++;
-    t.sheet.getRange(row, cols[i] + 1, 1, j - i + 1).setValues([cols.slice(i, j + 1).map(c => cells[c])]);
+    out.push([cols[i], cols[j]]);
     i = j + 1;
   }
+  return out;
 }
 
 // ---------- 表の読み取り ----------
