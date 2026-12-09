@@ -16,7 +16,9 @@ const normalize = s => String(s ?? '').normalize('NFKC').toLowerCase()
   .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)).replace(/\s+/g, '');
 
 const SONG_FIELDS = ['title', 'kana', 'artist', 'artistKana', 'status', 'progress', 'caution', 'low', 'high', 'recKey', 'ref', 'request', 'memo'];
-const SCORE_FIELDS = ['date', 'title', 'point', 'machine', 'on', 'vlt', 'rhythm', 'hyo', 'stab', 'choukan', 'yoku', 'ai', 'bonus', 'comment', 'key'];
+const SCORE_FIELDS = ['date', 'title', 'point', 'machine', 'on', 'vlt', 'rhythm', 'hyo', 'stab', 'choukan', 'yoku', 'ai', 'bonus', 'comment', 'key', 'shakuri', 'kobushi', 'fall', 'vibSec', 'accent', 'hammer'];
+// 採点画面の技法（回数。ビブラートは合計秒数）
+const TECH = [['shakuri', 'しゃくり', '回'], ['kobushi', 'こぶし', '回'], ['fall', 'フォール', '回'], ['vibSec', 'ビブラート', '秒'], ['accent', 'アクセント', '回'], ['hammer', 'ハンマリング', '回']];
 // チャートの評価項目（聴感は Ai-Heart＝WAO のみ）。チャート合計はこれらの合計
 const CHART = [['on', '音程', '音'], ['vlt', 'ビブラート&ロングトーン', 'ビ'], ['rhythm', 'リズム', 'リ'], ['hyo', '表現力', '表'], ['stab', '安定性', '安'], ['choukan', '聴感', '聴']];
 const chartTotal = s => { const v = CHART.map(([k]) => s[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
@@ -768,6 +770,7 @@ function scoreRowHtml(s, { showTitle = false } = {}) {
     s.yoku != null ? `抑揚${s.yoku}` : '',
     s.ai != null ? `旧Ai/聴${s.ai}` : '',
     raw != null ? `素点${fmt3(raw)}` : '',
+    TECH.filter(([k]) => s[k] != null).map(([k, l, u]) => `${l}${s[k]}${u === '秒' ? '秒' : ''}`).join(' '),
   ].filter(Boolean).join(' ');
   return `<button class="row" data-action="edit-score" data-id="${s.id}">
     <div class="main">
@@ -1145,6 +1148,10 @@ function scoreForm(score, presetTitle) {
         <label>500点換算（自動）<output id="scaledOut" class="calc">–</output></label>
         <label>抑揚<input name="yoku" inputmode="decimal" value="${v(s.yoku)}"></label>
       </div>
+      <div class="full chart-head">技法（採点画面の回数・ビブラートは秒）</div>
+      <div class="chart-grid">
+        ${TECH.map(([k, l, u]) => `<label>${l}${u === '秒' ? '<small>（秒）</small>' : ''}<input name="${k}" inputmode="decimal" value="${v(s[k])}"></label>`).join('')}
+      </div>
       ${s.ai != null ? `<div class="full help">旧項目「Ai/聴」: ${esc(s.ai)}（スプレッドシートにそのまま残っています）</div>` : ''}
       <label class="full">コメント<input name="comment" value="${v(s.comment)}" autocomplete="off"></label>
       ${isNew ? '' : '<div class="full" style="grid-column:1/-1"><button class="btn danger" type="button" data-action="delete-score">この記録を削除</button></div>'}
@@ -1190,6 +1197,7 @@ async function submitScoreForm() {
     yoku: numOrNull(fd.get('yoku')), ai: old?.ai ?? null, bonus: numOrNull(fd.get('bonus')),
     comment: String(fd.get('comment') || '').trim(),
   };
+  TECH.forEach(([k]) => { rec[k] = numOrNull(fd.get(k)); });
   if (!S.songs.some(s => s.title === title)) {
     if (confirm(`「${title}」は曲リストにありません。曲リストにも追加しますか？`)) {
       await saveSong(blankSong(title), null, true);

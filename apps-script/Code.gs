@@ -29,12 +29,14 @@ const SCORE_COLS = {
   on: ['音程', '音'], vlt: 'ビブラート&ロングトーン', rhythm: 'リズム', hyo: ['表現力', '表'],
   stab: '安定性', choukan: '聴感', yoku: ['抑揚', '抑'], ai: 'Ai/聴', bonus: ['ボーナス点', '加点'],
   comment: 'コメント', key: 'キー', id: '_id',
+  // 採点画面の技法（回数。ビブラートは秒）。シートになければ右端に追加する
+  shakuri: 'しゃくり', kobushi: 'こぶし', fall: 'フォール', vibSec: 'ビブラート秒', accent: 'アクセント', hammer: 'ハンマリング',
 };
 // チャート合計・素点は数式で計算する列（アプリからは書き込まない）
 const CHART_ITEMS = ['音程', 'ビブラート&ロングトーン', 'リズム', '表現力', '安定性', '聴感'];
 // 見つからなければ右端に追加する列
-const APP_COLS = ['_id', 'メモ(app)'];
-const SCORE_NUMERIC = ['point', 'on', 'vlt', 'rhythm', 'hyo', 'stab', 'choukan', 'yoku', 'ai', 'bonus'];
+const APP_COLS = ['_id', 'メモ(app)', 'しゃくり', 'こぶし', 'フォール', 'ビブラート秒', 'アクセント', 'ハンマリング'];
+const SCORE_NUMERIC = ['point', 'on', 'vlt', 'rhythm', 'hyo', 'stab', 'choukan', 'yoku', 'ai', 'bonus', 'shakuri', 'kobushi', 'fall', 'vibSec', 'accent', 'hammer'];
 const PDF_HEADERS = ['id', 'songId', 'songTitle', 'name', 'driveId', 'size', 'updatedAt', 'mime'];
 const SETLIST_HEADERS = ['id', 'date', 'name', 'json', 'updatedAt'];
 
