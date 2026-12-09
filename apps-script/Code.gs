@@ -9,7 +9,7 @@
  */
 
 // 貼り替えたコードが本当に動いているかを確かめるための版の印（ping の応答に入る）
-const SCRIPT_VERSION = '2026-12-09-block-write';
+const SCRIPT_VERSION = '2026-12-10-pdf-move';
 
 const CONFIG = {
   SONG_SHEET: '曲リスト',
@@ -109,6 +109,7 @@ function sync_(ops) {
     if (mine.length) applyOps_(openTable_(ss, TABLES[kind]), mine);
   });
   ops.filter(o => o.kind === 'pdf' && o.op === 'delete').forEach(o => pdfDelete_(ss, o.id));
+  ops.filter(o => o.kind === 'pdf' && o.op === 'move').forEach(o => pdfMove_(ss, o.id, o.data || {}));
   applySetlistOps_(ss, ops.filter(o => o.kind === 'setlist'));
 
   const songs = openTable_(ss, TABLES.song);
@@ -368,6 +369,14 @@ function pdfUpload_(pdf, b64) {
     sh.appendRow(rowVals);
   }
   return { driveId: file.getId() };
+}
+
+// 資料を別の曲に付け替える（曲の重複をまとめたとき。ファイルの中身は送り直さない）
+function pdfMove_(ss, id, data) {
+  const sh = pdfSheet_(ss);
+  const row = findPdfRow_(sh, id);
+  if (row < 0) return;
+  sh.getRange(row, 2, 1, 2).setValues([[data.songId || '', data.songTitle || '']]);
 }
 
 function pdfDelete_(ss, id) {
