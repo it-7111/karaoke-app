@@ -9,7 +9,7 @@
  */
 
 // 貼り替えたコードが本当に動いているかを確かめるための版の印（ping の応答に入る）
-const SCRIPT_VERSION = '2026-12-12-artist-list';
+const SCRIPT_VERSION = '2026-12-12-artist-list2';
 
 const CONFIG = {
   SONG_SHEET: '曲リスト',
@@ -141,12 +141,12 @@ function saveArtistKana_(ss, ops) {
   if (!sh) return;
   // 曲の id → 歌手（今回の変更で歌手も変えていればそちら）
   const artistOf = {};
-  songs.rows.forEach(r => { artistOf[r.rec.id] = str_(r.rec.artist); });
+  songs.rows.forEach(r => { artistOf[r.rec.id] = String(r.rec.artist === null || r.rec.artist === undefined ? '' : r.rec.artist); });
   const want = {};
   ops.forEach(o => {
-    const a = str_(o.data.artist !== undefined ? o.data.artist : artistOf[o.id]);
+    const a = String(o.data.artist !== undefined ? o.data.artist : (artistOf[o.id] || ''));
     const k = str_(o.data.artistKana);
-    if (a && k) want[a] = k;
+    if (a.trim() && k) want[a] = k;
   });
   const names = Object.keys(want);
   if (!names.length) return;
@@ -220,9 +220,10 @@ function refreshArtistList_(ss, extra) {
   const songs = openTable_(ss, TABLES.song);
   if (songs.idx.artist === undefined) return false;
 
-  // UNIQUE と同じ：曲リストで最初に出てくる順
+  // UNIQUE と同じ：曲リストで最初に出てくる順。名前は書かれたとおり（前後の空白も含めて）使う。曲リストの数式が完全一致で引くため
+  const key = v => String(v === null || v === undefined ? '' : v);
   const order = [], seen = {};
-  songs.rows.forEach(r => { const a = str_(r.rec.artist); if (a && !seen[a]) { seen[a] = true; order.push(a); } });
+  songs.rows.forEach(r => { const a = key(r.rec.artist); if (a.trim() && !seen[a]) { seen[a] = true; order.push(a); } });
 
   const lastRow = sh.getLastRow();
   const n = Math.max(0, lastRow - headerRow);
@@ -230,15 +231,15 @@ function refreshArtistList_(ss, extra) {
   const props = PropertiesService.getScriptProperties();
   // 曲リストから一度消えた歌手のよみも覚えておき、また出てきたら戻す
   const kana = JSON.parse(props.getProperty(ORPHAN_KANA_KEY) || '{}');
-  cur.forEach(r => { const a = str_(r[ac]), k = str_(r[kc]); if (a && k) kana[a] = k; });
+  cur.forEach(r => { const a = key(r[ac]), k = str_(r[kc]); if (a.trim() && k) kana[a] = k; });
   Object.keys(extra || {}).forEach(a => { if (extra[a]) kana[a] = extra[a]; });
 
   const orphans = {};
   Object.keys(kana).forEach(a => { if (!seen[a]) orphans[a] = kana[a]; });
   props.setProperty(ORPHAN_KANA_KEY, JSON.stringify(orphans));
 
-  const same = order.length === cur.filter(r => str_(r[ac])).length &&
-    order.every((a, i) => cur[i] && str_(cur[i][ac]) === a && str_(cur[i][kc]) === (kana[a] || ''));
+  const same = order.length === cur.filter(r => key(r[ac]).trim()).length &&
+    order.every((a, i) => cur[i] && key(cur[i][ac]) === a && str_(cur[i][kc]) === (kana[a] || ''));
   if (same) return true;
 
   const len = order.length;
@@ -260,7 +261,7 @@ function refreshArtistList_(ss, extra) {
       if (n > len) sh.getRange(headerRow + 1 + len, cc + 1, n - len, 1).clearContent();
     } else if (!f) {
       const count = {};
-      songs.rows.forEach(r => { const a = str_(r.rec.artist); if (a) count[a] = (count[a] || 0) + 1; });
+      songs.rows.forEach(r => { const a = key(r.rec.artist); if (a.trim()) count[a] = (count[a] || 0) + 1; });
       sh.getRange(headerRow + 1, cc + 1, len, 1).setValues(order.map(a => [count[a]]));
       if (n > len) sh.getRange(headerRow + 1 + len, cc + 1, n - len, 1).clearContent();
     }
@@ -284,7 +285,7 @@ function migrateArtistList() {
   const n = Math.max(0, sh.getLastRow() - headerRow);
   const cur = n ? sh.getRange(headerRow + 1, 1, n, width).getValues() : [];
   const kana = {};
-  cur.forEach(r => { const a = str_(r[ac]), k = str_(r[kc]); if (a && k && !(a in kana)) kana[a] = k; });
+  cur.forEach(r => { const a = String(r[ac] === null || r[ac] === undefined ? '' : r[ac]), k = str_(r[kc]); if (a.trim() && k && !(a in kana)) kana[a] = k; });
   // UNIQUE の数式を消す（見出し行〜下の「歌手」列）
   sh.getRange(1, ac + 1, Math.max(sh.getLastRow(), headerRow + 1), 1).getFormulas().forEach((r, i) => {
     if (r[0]) sh.getRange(i + 1, ac + 1).clearContent();
