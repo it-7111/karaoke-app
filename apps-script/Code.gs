@@ -9,7 +9,7 @@
  */
 
 // 貼り替えたコードが本当に動いているかを確かめるための版の印（ping の応答に入る）
-const SCRIPT_VERSION = '2026-12-12-artist-kana';
+const SCRIPT_VERSION = '2026-12-12-artist-list';
 
 const CONFIG = {
   SONG_SHEET: '曲リスト',
@@ -110,6 +110,7 @@ function sync_(ops) {
     if (mine.length) applyOps_(openTable_(ss, TABLES[kind]), mine);
   });
   saveArtistKana_(ss, ops.filter(o => o.kind === 'song' && o.op === 'upsert' && o.data && o.data.artistKana !== undefined));
+  if (ops.some(o => o.kind === 'song')) refreshArtistList_(ss, {});
   ops.filter(o => o.kind === 'pdf' && o.op === 'delete').forEach(o => pdfDelete_(ss, o.id));
   ops.filter(o => o.kind === 'pdf' && o.op === 'move').forEach(o => pdfMove_(ss, o.id, o.data || {}));
   applySetlistOps_(ss, ops.filter(o => o.kind === 'setlist'));
@@ -149,6 +150,7 @@ function saveArtistKana_(ss, ops) {
   });
   const names = Object.keys(want);
   if (!names.length) return;
+  if (refreshArtistList_(ss, want)) return;   // 歌手リストをスクリプトが管理している（UNIQUE をやめた）とき
 
   const width = Math.max(sh.getLastColumn(), 2);
   const top = sh.getRange(1, 1, Math.min(5, sh.getMaxRows()), width).getValues();
@@ -182,6 +184,128 @@ function saveArtistKana_(ss, ops) {
       next++;
     }
   });
+}
+
+// ---------- 歌手リスト（歌手 → 歌手かな の対応表） ----------
+// 以前は「歌手」列を UNIQUE(曲リスト!歌手) で作り、その横に手で よみ を入れていた。
+// UNIQUE は曲の削除や歌手名の変更で並びがずれ、横のよみが別の歌手に付いてしまうので、
+// migrateArtistList を一度実行して、歌手の一覧をスクリプトが値として書く形に切り替える。
+// 並びは UNIQUE と同じ（曲リストで最初に出てくる順）。カウンター列の数式はそのまま下までのばす。
+
+function artistSheetInfo_(ss) {
+  const sh = ss.getSheetByName(CONFIG.ARTIST_SHEET);
+  if (!sh) return null;
+  const width = Math.max(sh.getLastColumn(), 2);
+  const top = sh.getRange(1, 1, Math.min(5, sh.getMaxRows()), width).getValues();
+  const hi = top.findIndex(r => r.some(c => norm_(c) === '歌手'));
+  if (hi < 0) return null;
+  const headerRow = hi + 1;
+  const ac = findHeader_(top[hi], '歌手'), kc = findHeader_(top[hi], '歌手かな'), cc = findHeader_(top[hi], 'カウンター');
+  if (ac < 0 || kc < 0) return null;
+  const tf = sh.getRange(1, 1, Math.min(headerRow + 2, sh.getMaxRows()), width).getFormulas();
+  const artistByFormula = tf.some(r => (r[ac] || '') !== '');
+  return { sh, width, headerRow, ac, kc, cc, artistByFormula };
+}
+
+const ORPHAN_KANA_KEY = 'ARTIST_KANA_ORPHANS';
+
+/**
+ * 曲リストの歌手から歌手リストを作り直す（よみは歌手名で引き継ぐ）。extra は {歌手: よみ} の上書き。
+ * 歌手リストがまだ UNIQUE のままなら何もせず false を返す
+ */
+function refreshArtistList_(ss, extra) {
+  const info = artistSheetInfo_(ss);
+  if (!info || info.artistByFormula) return false;
+  const { sh, width, headerRow, ac, kc, cc } = info;
+  const songs = openTable_(ss, TABLES.song);
+  if (songs.idx.artist === undefined) return false;
+
+  // UNIQUE と同じ：曲リストで最初に出てくる順
+  const order = [], seen = {};
+  songs.rows.forEach(r => { const a = str_(r.rec.artist); if (a && !seen[a]) { seen[a] = true; order.push(a); } });
+
+  const lastRow = sh.getLastRow();
+  const n = Math.max(0, lastRow - headerRow);
+  const cur = n ? sh.getRange(headerRow + 1, 1, n, width).getValues() : [];
+  const props = PropertiesService.getScriptProperties();
+  // 曲リストから一度消えた歌手のよみも覚えておき、また出てきたら戻す
+  const kana = JSON.parse(props.getProperty(ORPHAN_KANA_KEY) || '{}');
+  cur.forEach(r => { const a = str_(r[ac]), k = str_(r[kc]); if (a && k) kana[a] = k; });
+  Object.keys(extra || {}).forEach(a => { if (extra[a]) kana[a] = extra[a]; });
+
+  const orphans = {};
+  Object.keys(kana).forEach(a => { if (!seen[a]) orphans[a] = kana[a]; });
+  props.setProperty(ORPHAN_KANA_KEY, JSON.stringify(orphans));
+
+  const same = order.length === cur.filter(r => str_(r[ac])).length &&
+    order.every((a, i) => cur[i] && str_(cur[i][ac]) === a && str_(cur[i][kc]) === (kana[a] || ''));
+  if (same) return true;
+
+  const len = order.length;
+  if (headerRow + len > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), headerRow + len - sh.getMaxRows());
+  if (len) {
+    sh.getRange(headerRow + 1, ac + 1, len, 1).setValues(order.map(a => [a]));
+    sh.getRange(headerRow + 1, kc + 1, len, 1).setValues(order.map(a => [kana[a] || '']));
+  }
+  // 余った行を消す
+  if (n > len) {
+    sh.getRange(headerRow + 1 + len, ac + 1, n - len, 1).clearContent();
+    sh.getRange(headerRow + 1 + len, kc + 1, n - len, 1).clearContent();
+  }
+  // カウンター：1 行目の数式を下までのばす（ARRAYFORMULA ならそのまま）。数式でなければ曲数を書く
+  if (cc >= 0 && len) {
+    const f = sh.getRange(headerRow + 1, cc + 1).getFormula();
+    if (f && !/ARRAYFORMULA/i.test(f)) {
+      if (len > 1) sh.getRange(headerRow + 1, cc + 1).copyTo(sh.getRange(headerRow + 2, cc + 1, len - 1, 1), SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+      if (n > len) sh.getRange(headerRow + 1 + len, cc + 1, n - len, 1).clearContent();
+    } else if (!f) {
+      const count = {};
+      songs.rows.forEach(r => { const a = str_(r.rec.artist); if (a) count[a] = (count[a] || 0) + 1; });
+      sh.getRange(headerRow + 1, cc + 1, len, 1).setValues(order.map(a => [count[a]]));
+      if (n > len) sh.getRange(headerRow + 1 + len, cc + 1, n - len, 1).clearContent();
+    }
+  }
+  return true;
+}
+
+/**
+ * 【一度だけ手動で実行】歌手リストの UNIQUE をやめ、スクリプトが一覧を書く形に切り替える。
+ * 実行前のシートは「歌手リスト（移行前）」として複製を残す。今の よみ は歌手名ごとに引き継ぐ
+ */
+function migrateArtistList() {
+  const ss = SpreadsheetApp.getActive();
+  const info = artistSheetInfo_(ss);
+  if (!info) throw new Error('「' + CONFIG.ARTIST_SHEET + '」に見出し「歌手」「歌手かな」が見つかりません');
+  if (!info.artistByFormula) { refreshArtistList_(ss, {}); Logger.log('すでに切り替え済みです。一覧を更新しました'); return; }
+  const { sh, width, headerRow, ac, kc } = info;
+  const backup = sh.copyTo(ss);
+  backup.setName(CONFIG.ARTIST_SHEET + '（移行前 ' + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd HHmm') + '）');
+  // 今見えている「歌手 → よみ」の組を控える（UNIQUE の結果と、その横に手で入れたよみ）
+  const n = Math.max(0, sh.getLastRow() - headerRow);
+  const cur = n ? sh.getRange(headerRow + 1, 1, n, width).getValues() : [];
+  const kana = {};
+  cur.forEach(r => { const a = str_(r[ac]), k = str_(r[kc]); if (a && k && !(a in kana)) kana[a] = k; });
+  // UNIQUE の数式を消す（見出し行〜下の「歌手」列）
+  sh.getRange(1, ac + 1, Math.max(sh.getLastRow(), headerRow + 1), 1).getFormulas().forEach((r, i) => {
+    if (r[0]) sh.getRange(i + 1, ac + 1).clearContent();
+  });
+  if (sh.getRange(headerRow, ac + 1).getValue() === '') sh.getRange(headerRow, ac + 1).setValue('歌手');
+  SpreadsheetApp.flush();
+  refreshArtistList_(ss, kana);
+  Logger.log('切り替えました。よみの引き継ぎ：' + Object.keys(kana).length + '件。複製：' + backup.getName());
+}
+
+/** シートで直接 曲リストの歌手を書き換えたときも、歌手リストを合わせる（単純トリガー） */
+function onEdit(e) {
+  try {
+    if (!e || !e.range || e.range.getSheet().getName() !== CONFIG.SONG_SHEET) return;
+    const songs = openTable_(e.source, TABLES.song);
+    const col = songs.idx.artist;
+    if (col === undefined) return;
+    const c1 = e.range.getColumn(), c2 = c1 + e.range.getNumColumns() - 1;
+    if (col + 1 < c1 || col + 1 > c2) return;
+    refreshArtistList_(e.source, {});
+  } catch (err) { /* シートの編集は止めない */ }
 }
 
 function applyOps_(t, ops) {
