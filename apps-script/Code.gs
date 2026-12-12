@@ -9,10 +9,11 @@
  */
 
 // 貼り替えたコードが本当に動いているかを確かめるための版の印（ping の応答に入る）
-const SCRIPT_VERSION = '2026-12-10-pdf-move';
+const SCRIPT_VERSION = '2026-12-12-artist-kana';
 
 const CONFIG = {
   SONG_SHEET: '曲リスト',
+  ARTIST_SHEET: '歌手リスト',   // 歌手 → 歌手かな の対応表（曲リストの「歌手かな」はここから数式で引く）
   SCORE_SHEET: 'カラオケ歌ったリスト',
   PDF_SHEET: '_app_pdfs',
   SETLIST_SHEET: '_app_setlists',
@@ -108,6 +109,7 @@ function sync_(ops) {
     const mine = ops.filter(o => o.kind === kind);
     if (mine.length) applyOps_(openTable_(ss, TABLES[kind]), mine);
   });
+  saveArtistKana_(ss, ops.filter(o => o.kind === 'song' && o.op === 'upsert' && o.data && o.data.artistKana !== undefined));
   ops.filter(o => o.kind === 'pdf' && o.op === 'delete').forEach(o => pdfDelete_(ss, o.id));
   ops.filter(o => o.kind === 'pdf' && o.op === 'move').forEach(o => pdfMove_(ss, o.id, o.data || {}));
   applySetlistOps_(ss, ops.filter(o => o.kind === 'setlist'));
@@ -123,6 +125,63 @@ function sync_(ops) {
     setlists: listSetlists_(ss),
     serverTime: Date.now(),
   };
+}
+
+/**
+ * 歌手のよみは曲ではなく歌手ごとに「歌手リスト」へ書く。
+ * 曲リストの「歌手かな」が数式で歌手リストから引いている場合だけ働く（そうでなければ曲リストに直接書かれている）
+ */
+function saveArtistKana_(ss, ops) {
+  if (!ops.length) return;
+  const songs = openTable_(ss, TABLES.song);
+  const kc = songs.idx.artistKana;
+  if (kc === undefined || !songs.computed[kc]) return;
+  const sh = ss.getSheetByName(CONFIG.ARTIST_SHEET);
+  if (!sh) return;
+  // 曲の id → 歌手（今回の変更で歌手も変えていればそちら）
+  const artistOf = {};
+  songs.rows.forEach(r => { artistOf[r.rec.id] = str_(r.rec.artist); });
+  const want = {};
+  ops.forEach(o => {
+    const a = str_(o.data.artist !== undefined ? o.data.artist : artistOf[o.id]);
+    const k = str_(o.data.artistKana);
+    if (a && k) want[a] = k;
+  });
+  const names = Object.keys(want);
+  if (!names.length) return;
+
+  const width = Math.max(sh.getLastColumn(), 2);
+  const top = sh.getRange(1, 1, Math.min(5, sh.getMaxRows()), width).getValues();
+  const hi = top.findIndex(r => r.some(c => norm_(c) === '歌手'));
+  if (hi < 0) return;
+  const headerRow = hi + 1;
+  const ac = findHeader_(top[hi], '歌手'), kcol = findHeader_(top[hi], '歌手かな');
+  if (ac < 0 || kcol < 0) return;
+  const read = () => { const k = sh.getLastRow() - headerRow; return k > 0 ? sh.getRange(headerRow + 1, 1, k, width) : null; };
+  let rng = read();
+  let vals = rng ? rng.getValues() : [], fx = rng ? rng.getFormulas() : [];
+  const tf = sh.getRange(1, 1, Math.min(headerRow + 2, sh.getMaxRows()), width).getFormulas();
+  const artistComputed = tf.some(r => /ARRAYFORMULA|UNIQUE|FILTER|QUERY|SORT/i.test(r[ac] || ''));
+  const kanaComputed = tf.some(r => /ARRAYFORMULA/i.test(r[kcol] || ''));
+  if (kanaComputed) return;   // よみの列まで数式なら書けない
+
+  const rowOf = () => { const m = {}; vals.forEach((v, i) => { const a = str_(v[ac]); if (a && !(a in m)) m[a] = i; }); return m; };
+  let m = rowOf();
+  // 新しい歌手が数式で一覧に足される作りなら、曲の書き込みを反映させてから読み直す
+  if (artistComputed && names.some(a => !(a in m))) {
+    SpreadsheetApp.flush();
+    rng = read(); vals = rng ? rng.getValues() : []; fx = rng ? rng.getFormulas() : []; m = rowOf();
+  }
+  let next = headerRow + vals.length + 1;
+  names.forEach(a => {
+    if (a in m) {
+      if (!fx[m[a]][kcol] && str_(vals[m[a]][kcol]) !== want[a]) sh.getRange(headerRow + 1 + m[a], kcol + 1).setValue(want[a]);
+    } else if (!artistComputed) {
+      sh.getRange(next, ac + 1).setValue(a);
+      sh.getRange(next, kcol + 1).setValue(want[a]);
+      next++;
+    }
+  });
 }
 
 function applyOps_(t, ops) {
@@ -203,7 +262,7 @@ function rowCells_(t, row, data, formulas) {
   const cells = {};
   Object.keys(data).forEach(field => {
     const ci = t.idx[field];
-    if (ci === undefined || formulas[ci]) return;
+    if (ci === undefined || formulas[ci] || t.computed[ci]) return;
     let v = data[field];
     if (field === 'date' && v) {
       const m = String(v).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
@@ -246,6 +305,11 @@ function openTable_(ss, def) {
   const headerRow = hi + 1;
   const headers = top[hi].slice();
 
+  // ARRAYFORMULA などで中身が自動で埋まる列。下のセルは空に見えるが、書き込むと数式が壊れる（#REF!）ので触らない
+  const topFormulas = sheet.getRange(1, 1, Math.min(headerRow + 2, sheet.getMaxRows()), width).getFormulas();
+  const computed = {};
+  topFormulas.forEach(r => r.forEach((f, i) => { if (/ARRAYFORMULA|^=\s*\{|=\s*(FILTER|UNIQUE|QUERY|SORT|MAP|BYROW)\(/i.test(f)) computed[i] = true; }));
+
   const idx = {};
   Object.keys(def.cols).forEach(field => {
     const names = [].concat(def.cols[field]);
@@ -275,7 +339,7 @@ function openTable_(ss, def) {
       lastDataRow = headerRow + 1 + i;
     }
   });
-  return { sheet, cols: def.cols, headerRow, width, idx, rows, lastDataRow };
+  return { sheet, cols: def.cols, headerRow, width, idx, rows, lastDataRow, computed };
 }
 
 function assignIds_(t) {
